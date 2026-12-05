@@ -54,8 +54,8 @@ CesiumLoader 的安装、更新和卸载都在官方工具箱中完成，启动�
 
 - `helper/`：启动器源码（Rust，无第三方依赖）。`cargo test` 运行单元测试。
 - `aur/PKGBUILD`：AUR 包。`aur/build.sh` 在一次性的 Arch Linux 容器中构建、检查并安装测试软件包：`docker run --rm -v "$PWD":/src:ro -w /src archlinux:base-devel bash aur/build.sh`。
-- [`Upstream release`](.github/workflows/upstream-release.yml) 每天检查上游最新发布，自动把 `pkgver` 和校验值更新到 `update/astralparty-toys-<版本>` 分支并构建测试，通过就开 PR，失败就开 issue。
-- [`AUR`](.github/workflows/aur.yml) 在 PR 中构建测试；合并到 `main` 后把 `PKGBUILD` 和 `.SRCINFO` 发布到 AUR（需要仓库 secret `AUR_SSH_PRIVATE_KEY`）。
+- [`Upstream release`](.github/workflows/upstream-release.yml) 每天检查上游最新发布，自动把 `pkgver` 和校验值更新到 `update/astralparty-toys-<版本>` 分支并构建测试。通过后把 `main` 快进到该提交、发布到 AUR 并删除分支，不经过 PR；任何一步失败都会开 issue，分支保留用于修复。
+- [`AUR`](.github/workflows/aur.yml) 在 PR 中构建测试；推送到 `main` 后，或由 `Upstream release` 调用时，把 `PKGBUILD` 和 `.SRCINFO` 发布到 AUR（需要仓库 secret `AUR_SSH_PRIVATE_KEY`）。
 
 发布新版启动器：
 

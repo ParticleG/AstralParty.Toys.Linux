@@ -1,7 +1,8 @@
 name: AUR
 
-# Builds aur/PKGBUILD in Arch Linux and tests the installed package (aur/build.sh). On main, the
-# PKGBUILD as committed is then pushed to the AUR together with a generated .SRCINFO.
+# Builds aur/PKGBUILD in Arch Linux and tests the installed package (aur/build.sh). On main, or when
+# called with publish, the PKGBUILD as committed is then pushed to the AUR together with a
+# generated .SRCINFO.
 # Publishing needs the AUR_SSH_PRIVATE_KEY secret, whose public key is on the maintainer's AUR account.
 on:
   push:
@@ -13,9 +14,13 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: Branch to build; never published
+        description: Branch or commit to build
         type: string
         required: true
+      publish:
+        description: Publish the build; only for a commit already on main
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,7 +29,7 @@ concurrency:
   group: aur-${{ inputs.ref || github.ref }}
 
 env:
-  PUBLISH: ${{ github.event_name != 'pull_request' && !inputs.ref && github.ref == 'refs/heads/main' }}
+  PUBLISH: ${{ inputs.publish || (github.event_name != 'pull_request' && !inputs.ref && github.ref == 'refs/heads/main') }}
 
 jobs:
   aur:

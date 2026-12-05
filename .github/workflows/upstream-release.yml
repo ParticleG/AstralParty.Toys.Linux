@@ -1,8 +1,8 @@
 name: Upstream release
 
-# Points aur/PKGBUILD at each new upstream AstralParty.Toys release on a branch, builds and tests
-# the package there, then opens a pull request; a failure opens an issue instead. Merging the pull
-# request publishes the package (aur.yml). Nothing is merged into main automatically.
+# Points aur/PKGBUILD at each new upstream AstralParty.Toys release on a branch and builds and tests
+# the package there. If that passes, main is fast-forwarded to the update and the package is
+# published to the AUR (aur.yml); a failure opens an issue instead and keeps the branch for a fix.
 on:
   schedule:
     - cron: "23 2 * * *"
@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
   issues: write
 
 concurrency:
@@ -26,6 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       branch: ${{ steps.release.outputs.branch }}
+      sha: ${{ steps.push.outputs.sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -50,6 +50,7 @@ jobs:
           fi
 
       - name: Update and push
+        id: push
         if: steps.release.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,6 +73,7 @@ jobs:
           git switch -c "$BRANCH"
           git commit --quiet -am "chore(aur): update AstralParty.Toys to $VERSION"
           git push origin "$BRANCH"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   test:
     name: Build the package
@@ -81,13 +83,36 @@ jobs:
     with:
       ref: ${{ needs.update.outputs.branch }}
 
-  report:
-    name: Open a pull request or issue
+  release:
+    name: Fast-forward main
     needs: [update, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Move main to the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.update.outputs.sha }}
+        run: |
+          # force=false refuses to drop commits pushed to main since this run started.
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$SHA" -F force=false > /dev/null
+
+  # Pushes made with the workflow token start no workflows, so this run publishes main itself.
+  publish:
+    name: Publish
+    needs: [update, release]
+    uses: ./.github/workflows/aur.yml
+    with:
+      ref: ${{ needs.update.outputs.sha }}
+      publish: true
+    secrets: inherit
+
+  finish:
+    name: Clean up or open an issue
+    needs: [update, test, release, publish]
     if: always() && needs.update.outputs.version
     runs-on: ubuntu-24.04
     steps:
-      - name: Report
+      - name: Clean up or report
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -95,18 +120,24 @@ jobs:
           BRANCH: ${{ needs.update.outputs.branch }}
           UPDATE: ${{ needs.update.result }}
           TEST: ${{ needs.test.result }}
+          RELEASE: ${{ needs.release.result }}
+          PUBLISH: ${{ needs.publish.result }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$UPDATE" = success ] && [ "$TEST" = success ]; then
-            gh pr create --base main --head "$BRANCH" --title "Update AstralParty.Toys to $VERSION" \
-              --body "打包上游 [v$VERSION](https://github.com/$UPSTREAM/releases/tag/v$VERSION)。软件包已在此分支构建并通过安装检查：$RUN。合并后会发布到 AUR。"
-            exit 0
+          if [ "$RELEASE" = success ]; then
+            # main has the update now.
+            gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
           fi
+          [ "$PUBLISH" = success ] && exit 0
           title="打包上游 v$VERSION 失败"
           if [ "$UPDATE" != success ]; then
             reason="无法更新 aur/PKGBUILD，请查看运行记录。"
+          elif [ "$TEST" != success ]; then
+            reason="已更新到 \`$BRANCH\`，但软件包构建或检查未通过。修复后合并到 \`main\` 即会发布。"
+          elif [ "$RELEASE" != success ]; then
+            reason="\`$BRANCH\` 已通过构建检查，但无法把 \`main\` 快进到它（\`main\` 可能有新提交）。把它合并到 \`main\` 即会发布。"
           else
-            reason="已更新到 \`$BRANCH\`，但软件包构建或检查未通过。修复后从该分支提交 PR。"
+            reason="\`main\` 已更新到 v$VERSION，但发布到 AUR 失败。修复后在 \`main\` 上手动运行 AUR 工作流即会发布。"
           fi
           if [ "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq length)" = 0 ]; then
             gh issue create --title "$title" --body "$reason 运行记录：$RUN"

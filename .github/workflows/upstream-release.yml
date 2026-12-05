@@ -124,11 +124,15 @@ jobs:
           PUBLISH: ${{ needs.publish.result }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$RELEASE" = success ]; then
-            # main has the update now.
+          cancelled=false
+          case " $TEST $RELEASE " in *" cancelled "*) cancelled=true ;; esac
+          if [ "$RELEASE" = success ] || [ "$cancelled" = true ]; then
+            # main has the update, or the run was cancelled before that and the next run retries.
             gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
           fi
-          [ "$PUBLISH" = success ] && exit 0
+          if [ "$PUBLISH" = success ] || [ "$cancelled" = true ]; then
+            exit 0
+          fi
           title="打包上游 v$VERSION 失败"
           if [ "$UPDATE" != success ]; then
             reason="无法更新 aur/PKGBUILD，请查看运行记录。"
@@ -137,7 +141,7 @@ jobs:
           elif [ "$RELEASE" != success ]; then
             reason="\`$BRANCH\` 已通过构建检查，但无法把 \`main\` 快进到它（\`main\` 可能有新提交）。把它合并到 \`main\` 即会发布。"
           else
-            reason="\`main\` 已更新到 v$VERSION，但发布到 AUR 失败。修复后在 \`main\` 上手动运行 AUR 工作流即会发布。"
+            reason="\`main\` 已更新到 v$VERSION，但没有发布到 AUR（发布失败或被取消）。在 \`main\` 上手动运行 AUR 工作流即会发布。"
           fi
           if [ "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq length)" = 0 ]; then
             gh issue create --title "$title" --body "$reason 运行记录：$RUN"
